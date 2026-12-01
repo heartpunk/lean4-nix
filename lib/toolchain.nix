@@ -78,7 +78,17 @@ in rec {
       installPhase = ''
         mkdir -p $out/
         rm -f bin/{clang,ld.lld,llvm-ar}
-        ln -s ${clang}/bin/clang bin/
+        ${
+          if stdenv.isDarwin && lib.versionAtLeast version "4.36.0"
+          then ''
+            # lean.h uses math.h when the replacement Clang lacks Lean's
+            # floating-point builtins. leanc disables system include lookup
+            # for its bundled compiler, so add the Nix SDK headers explicitly.
+            makeWrapper ${clang}/bin/clang bin/clang \
+              --add-flags "-isystem ${pkgs.apple-sdk.sdkroot}/usr/include"
+          ''
+          else "ln -s ${clang}/bin/clang bin/"
+        }
 
         # Replace includes
         rm -r include/clang
