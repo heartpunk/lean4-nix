@@ -7,6 +7,7 @@
   zstd,
   clang,
   lld,
+  llvmPackages,
   callPackage,
   makeWrapper,
   writeShellApplication,
@@ -59,7 +60,19 @@ in rec {
             nativeBuildInputs
             ++ lib.optionals stdenv.isLinux [autoPatchelfHook stdenv.cc.cc.lib];
         });
-    compile-bin = lib.makeBinPath [lld];
+    # `leanc` links with `-fuse-ld=lld`. On Linux, use the wrapped `ld.lld` so
+    # that executables get a runpath to the Lean shared libraries.
+    compile-bin = lib.makeBinPath [
+      (
+        if stdenv.isLinux
+        then llvmPackages.bintools
+        else lld
+      )
+    ];
+    libc-include =
+      if stdenv.hostPlatform.isDarwin
+      then "${pkgs.apple-sdk.sdkroot}/usr/include"
+      else "${lib.getDev stdenv.cc.libc}/include";
     lean-all = mkDerivation {
       inherit version;
       name = "lean";
@@ -69,7 +82,17 @@ in rec {
       installPhase = ''
         mkdir -p $out/
         rm -f bin/{clang,ld.lld,llvm-ar}
-        ln -s ${clang}/bin/clang bin/
+        ${
+          if lib.versionAtLeast version "4.36.0"
+          then ''
+            # lean.h uses math.h when the replacement Clang lacks Lean's
+            # floating-point builtins. leanc disables system include lookup
+            # for its bundled compiler, so add the platform headers explicitly.
+            makeWrapper ${clang}/bin/clang bin/clang \
+              --add-flags "-isystem ${libc-include}"
+          ''
+          else "ln -s ${clang}/bin/clang bin/"
+        }
 
         # Replace includes
         rm -r include/clang
