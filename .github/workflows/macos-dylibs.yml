@@ -64,11 +64,12 @@ jobs:
         env:
           LEAN_VERSION: ${{ matrix.version }}
         run: printf 'leanprover/lean4:%s\n' "$LEAN_VERSION" > templates/minimal/lean-toolchain
-      - name: Run Lean and linked-executable checks
+      - name: Realize the binary toolchain and run its checks
         run: |
           roots="$RUNNER_TEMP/fleet-roots"
           mkdir -p "$roots"
           paths=$(nix build --no-link --print-out-paths --print-build-logs \
+            ".#packages.${{ matrix.nix_system }}.lean-bin" \
             ".#checks.${{ matrix.nix_system }}.lean-bin-run" \
             ".#checks.${{ matrix.nix_system }}.bin-minimal-exec")
           test -n "$paths"
