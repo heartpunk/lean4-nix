@@ -35,6 +35,9 @@ jobs:
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   lean-dylibs:
+    permissions:
+      contents: read
+      id-token: write
     needs: manifest-matrix
     name: Lean ${{ matrix.version }} on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
@@ -47,13 +50,39 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: cachix/install-nix-action@8aa03977d8d733052d78f4e008a241fd1dbf36b3 # v31.10.6
         with:
-          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          github_access_token: ${{ github.token }}
+      - name: Configure the fleet cache
+        if: >-
+          github.repository == 'heartpunk/lean4-nix' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' && vars.ATTIC_CI_ENABLED == 'true'
+        uses: heartpunk/ifrl/.github/actions/fleet-cache-read@0dbf02f40af9651f339b0f862fbfb8807d810943
+        with:
+          client-id: ${{ vars.ATTIC_TS_CLIENT_ID }}
+          audience: ${{ vars.ATTIC_TS_AUDIENCE }}
+          public-key: ${{ vars.ATTIC_PUBLIC_KEY }}
       - name: Select manifest version for checks
         env:
           LEAN_VERSION: ${{ matrix.version }}
         run: printf 'leanprover/lean4:%s\n' "$LEAN_VERSION" > templates/minimal/lean-toolchain
-      - name: Run Lean and linked-executable checks
+      - name: Realize the binary toolchain and run its checks
         run: |
-          nix build --no-link --print-build-logs \
+          roots="$RUNNER_TEMP/fleet-roots"
+          mkdir -p "$roots"
+          paths=$(nix build --no-link --print-out-paths --print-build-logs \
+            ".#packages.${{ matrix.nix_system }}.lean-bin" \
             ".#checks.${{ matrix.nix_system }}.lean-bin-run" \
-            ".#checks.${{ matrix.nix_system }}.bin-minimal-exec"
+            ".#checks.${{ matrix.nix_system }}.bin-minimal-exec")
+          test -n "$paths"
+          index=0
+          while IFS= read -r path; do
+            ln -s "$path" "$roots/check-$index"
+            index=$((index + 1))
+          done <<< "$paths"
+      - name: Publish the tested closures
+        if: >-
+          github.repository == 'heartpunk/lean4-nix' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' && vars.ATTIC_CI_ENABLED == 'true'
+        uses: heartpunk/ifrl/.github/actions/fleet-cache-publish@0dbf02f40af9651f339b0f862fbfb8807d810943
+        with:
+          roots-directory: ${{ runner.temp }}/fleet-roots
+          attic-token: ${{ secrets.ATTIC_PUSH_TOKEN }}
